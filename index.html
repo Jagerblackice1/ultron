@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ember Voice Assistant</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--bg:#0b0a10;--card:#17151f;--line:#2e2a3a;--text:#f3f1f7;--dim:#a29db0;--hot:#ff5a36;--you:#d4f55a}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;max-width:480px;margin:0 auto;padding:0 16px}
+h1{text-align:center;letter-spacing:.5em;font-size:1.5rem;padding:16px 0 0 .5em}
+#status{text-align:center;color:var(--dim);font-size:.85rem}
+#orb{width:min(100%,340px,44vh);aspect-ratio:1;flex:none;margin:6px auto;padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#orb canvas{width:100%;height:100%;display:block}
+h1{text-shadow:0 0 18px var(--hot)}
+body{background:radial-gradient(circle at 50% 28%,#2a0d0a,var(--bg) 60%)}
+#log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.m{max-width:88%;padding:9px 13px;border-radius:14px;background:var(--card);border:1px solid var(--hot);white-space:pre-wrap}
+.u{align-self:flex-end;border-color:var(--you)}
+form{display:flex;gap:8px;padding:10px 0}
+input{flex:1;min-width:0;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:22px;padding:11px 16px;font:inherit}
+form button{background:var(--hot);color:#160500;border:0;border-radius:22px;padding:0 18px;font:600 1rem system-ui}
+</style></head><body>
+<h1>ULTRON</h1>
+<p id="status" aria-live="polite">Tap the orb and talk</p>
+<button id="orb" aria-label="Talk"><canvas id="c" width="680" height="680"></canvas></button>
+<button id="v" type="button" onclick="document.getElementById('orb').click()" style="flex:none;margin:0 auto 10px;padding:11px 22px;border-radius:24px;border:1px solid var(--hot);background:var(--card);color:var(--text);font:600 1rem system-ui">🎙 Start voice chat</button>
+<div id="log"><div class="m">Hey, I’m Ultron. Tap the orb and talk to me.</div></div>
+<form id="f"><input id="q" placeholder="Or type here…" autocomplete="off" aria-label="Message"><button>Send</button></form>
+<script>
+const $=id=>document.getElementById(id),history=[];
+let rec=null,busy=false,live=false;
+const say=t=>$('status').textContent=t;
+function bubble(t,you){const d=document.createElement('div');d.className='m'+(you?' u':'');d.textContent=t;$('log').append(d);d.scrollIntoView();return d}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let misses=0;
+const label=()=>$('v').textContent=live?'End voice chat':'🎙 Start voice chat';
+const idle=()=>{live=false;label();$('orb').classList.remove('on');say('Tap the orb to talk')};
+function listen(){
+ if(!SR){idle();$('q').focus();say('Use the mic on your keyboard');return}
+ const r=rec=new SR();let final='',failed=false;r.lang=navigator.language;r.interimResults=true;
+ r.onresult=e=>{const t=[...e.results].map(x=>x[0].transcript).join('');$('q').value=t;if(e.results[e.results.length-1].isFinal)final=t};
+ r.onerror=e=>{if(e.error==='no-speech')return;failed=true;idle();if(e.error==='not-allowed'||e.error==='audio-capture')say('Mic blocked. Use your keyboard mic.')};
+ r.onend=()=>{if(rec!==r||failed)return;rec=null;if(final){misses=0;$('q').value=final;ask()}else if(live&&++misses<4)setTimeout(()=>{if(live&&!rec&&!busy)listen()},300);else idle()};
+ try{r.start();$('orb').classList.add('on');say('Listening…')}catch(e){idle()}
+}
+function speak(t){
+ if(!window.speechSynthesis){if(live)listen();return}
+ speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);
+ u.onstart=()=>{$('orb').classList.add('on');say('Speaking… tap to stop')};
+ u.onend=()=>{$('orb').classList.remove('on');if(live)listen()};
+ u.onerror=idle;speechSynthesis.speak(u)
+}
+$('orb').onclick=()=>{
+ if(live){const r=rec;rec=null;if(r)r.abort();if(window.speechSynthesis)speechSynthesis.cancel();idle();return}
+ if(window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
+ live=true;misses=0;label();listen();
+};
+async function ask(){
+ const text=$('q').value.trim();
+ if(!text||busy)return;
+
+ let key='';try{key=localStorage.getItem('gkey')||''}catch(e){}
+ if(!key){key=(prompt('Paste your free Gemini API key')||'').trim();if(!key){idle();return}try{localStorage.setItem('gkey',key)}catch(e){}}
+ busy=true;$('q').value='';heard='';bubble(text,true);say('Thinking…');
+ const out=bubble('…');
+ history.push({role:'user',content:text});
+ const system='You are Ultron, a friendly voice assistant. Reply in 1-3 short spoken sentences, no markdown. You cannot control the phone, open apps, read email or set timers. The current time is '+new Date().toString()+'.';
+ try{
+  const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({system_instruction:{parts:[{text:system}]},contents:history.slice(-11).map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]}))})});
+  const data=await res.json();
+  if(!res.ok){if(/api key/i.test(data.error?.message))try{localStorage.removeItem('gkey')}catch(e){}throw Error(data.error?.message)}
+  const reply=data.candidates[0].content.parts.map(p=>p.text||'').join('');
+  out.textContent=reply;history.push({role:'assistant',content:reply});say('Tap the orb to talk');speak(reply);
+ }catch(e){history.pop();out.textContent='Error: '+e.message;live=false;label();say('Something went wrong')}
+ busy=false;
+}
+$('f').onsubmit=e=>{e.preventDefault();ask()};
+const g=$('c').getContext('2d'),N=240,pts=[...Array(N)].map((_,i)=>{const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),a=i*2.39996;return[r*Math.cos(a),y,r*Math.sin(a)]});
+const links=[];pts.forEach((p,i)=>pts.forEach((q,j)=>{if(j>i&&Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])<.3)links.push([i,j])}));
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;let power=0,spin=0,last=0;
+function ring(r,w,n,gap,rot,color){g.lineWidth=w;g.strokeStyle=color;for(let i=0;i<n;i++){const a=rot+i*2*Math.PI/n;g.beginPath();g.arc(0,0,r,a,a+2*Math.PI/n-gap);g.stroke()}}
+function draw(ms){
+ const dt=Math.min((ms-last)/1000,.05)||0;last=ms;power+=(($('orb').classList.contains('on')?1:0)-power)*.08;spin+=dt*(calm?.1:.5+power*2);const t=ms/1000,beat=calm?0:Math.sin(t*(3+power*9));
+ g.setTransform(1,0,0,1,340,340);g.clearRect(-340,-340,680,680);g.shadowColor='#ff3b1c';g.shadowBlur=18;
+ ring(325,3,4,.5,spin*.3,'#ff5a36');ring(300,16,3,.7,-spin*.5,'#7c1d12');ring(278,2,60,.06,spin*.2,'#ff8a5c');ring(250,7,6,.35,spin,'#e0351c');
+ for(let i=0;i<72;i++){const a=i*Math.PI/36,h=6+power*30*Math.abs(Math.sin(i*1.7+t*8));g.lineWidth=3;g.strokeStyle='#ffb08a';g.beginPath();g.moveTo(Math.cos(a)*215,Math.sin(a)*215);g.lineTo(Math.cos(a)*(215+h),Math.sin(a)*(215+h));g.stroke()}
+ g.shadowBlur=0;const R=170*(1+beat*(.02+power*.05)),c=Math.cos(spin*.6),s=Math.sin(spin*.6);
+ const v=pts.map(([x,y,z])=>[(x*c-z*s)*R,y*R,x*s+z*c]);
+ g.lineWidth=1.5;g.strokeStyle='rgba(255,90,54,.35)';g.beginPath();links.forEach(([i,j])=>{g.moveTo(v[i][0],v[i][1]);g.lineTo(v[j][0],v[j][1])});g.stroke();
+ v.forEach(([x,y,z])=>{g.fillStyle=`rgba(255,190,150,${.35+.6*(z+1)/2})`;g.fillRect(x-2,y-2,4+z,4+z)});
+ const glow=g.createRadialGradient(0,0,0,0,0,95+power*40);glow.addColorStop(0,'#fff');glow.addColorStop(.2,'#ffc24a');glow.addColorStop(.5,'rgba(255,59,28,.6)');glow.addColorStop(1,'rgba(255,59,28,0)');g.fillStyle=glow;g.beginPath();g.arc(0,0,140,0,7);g.fill();
+ requestAnimationFrame(draw)
+}
+requestAnimationFrame(draw);
+</script></body></html>
